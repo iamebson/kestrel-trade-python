@@ -1,0 +1,1 @@
+"""Trading bot domain: persistence, signals, risk, execution."""

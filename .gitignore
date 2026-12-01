@@ -8,3 +8,12 @@ bot.db*
 .env*
 !.env.example
 *.pdf
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/

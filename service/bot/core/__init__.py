@@ -1,0 +1,1 @@
+"""Core infrastructure: database, validation models, logging."""
