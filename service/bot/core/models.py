@@ -190,6 +190,11 @@ class MeanReversionParams(_InputSchema):
     rsi_period: int = Field(ge=5, le=30)
     rsi_oversold: float = Field(ge=10, le=45)
     rsi_overbought: float = Field(ge=55, le=90)
+    # Defaulted rather than required: rows seeded before this change (and the
+    # original build) carry no stop settings, and they must keep validating
+    # while gaining a protective exit (PLAN.md F14).
+    stop_loss_pct: float = Field(default=2.5, ge=0.5, le=25.0)
+    take_profit_pct: float = Field(default=5.0, ge=0.5, le=100.0)
 
     @model_validator(mode="after")
     def _overbought_must_exceed_oversold(self) -> MeanReversionParams:

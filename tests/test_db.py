@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -97,7 +97,7 @@ def test_reopening_database_does_not_duplicate_data(tmp_path):
 
 def _counts(conn) -> dict[str, int]:
     return {
-        table: int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])  # noqa: S608
+        table: int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
         for table in TABLES
     }
 
@@ -143,7 +143,9 @@ def test_seed_f1_mean_reversion_uses_mean_reversion_impl(conn):
     # validate as trend-following parameters, which is what made the bug
     # invisible in the UI but fatal in the engine.
     params = json.loads(row["params_json"])
-    assert validate_strategy_params("mean_reversion", params) == params
+    validated = validate_strategy_params("mean_reversion", params)
+    for key, value in params.items():
+        assert validated[key] == value
     with pytest.raises(ValueError):
         validate_strategy_params("trend_follow", params)
 
@@ -158,7 +160,11 @@ def test_seed_f1_trend_follow_type_correct(conn):
 def test_seeded_params_are_valid(conn):
     for row in conn.execute("SELECT strategy_type, params_json FROM strategies"):
         params = json.loads(row["params_json"])
-        assert validate_strategy_params(row["strategy_type"], params) == params
+        # Validation may add defaults (e.g. protective exits) but must never
+        # alter or drop a seeded value.
+        validated = validate_strategy_params(row["strategy_type"], params)
+        for key, value in params.items():
+            assert validated[key] == value
 
 
 def test_seed_is_idempotent(conn):
@@ -286,7 +292,7 @@ def test_config_is_single_row(conn):
 
 def test_trade_day_key_follows_local_zone_not_utc():
     # 23:30 UTC on 1 Dec is already 00:30 on 2 Dec in Lagos (UTC+1).
-    moment = datetime(2026, 12, 1, 23, 30, tzinfo=timezone.utc)
+    moment = datetime(2026, 12, 1, 23, 30, tzinfo=UTC)
     assert db.trade_day_key(moment, tz="UTC") == "2026-12-01"
     assert db.trade_day_key(moment, tz="Africa/Lagos") == "2026-12-02"
 

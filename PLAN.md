@@ -219,14 +219,35 @@ Verified properties of a freshly created database: `journal_mode = wal`, `user_v
 ### Phase 1 — Signal layer
 
 **Deliverables**
-- `strategies/base.py` with `Signal`, `BaseStrategy`, and `sma`/`stddev`/`rsi`, transcribed — the math is verified correct (SMA exact; RSI matches Wilder's 70.53 fixture) and must not be "improved".
+- `strategies/base.py` with `Signal`, `BaseStrategy`, and `sma`/`stddev`/`rsi`, transcribed — the math is verified correct and must not be "improved".
 - The three strategies, plus `registry.py`.
 - Static type checking in CI (`mypy` or `ruff`).
 
 **Acceptance**
-- `test_indicators.py` pins: SMA on `[1,2,3,4,5]` p3 → `[None,None,2,3,4]`; population stddev on `[1,3,5]` p3 → `1.63299`; RSI on Wilder's 15-close series p14 → `70.53`; flat series → defined behaviour (documented choice, default 50 not 100).
+- `test_indicators.py` pins: SMA on `[1,2,3,4,5]` p3 → `[None,None,2,3,4]`; population stddev on `[1,3,5]` p3 → `1.63299`; RSI verified against an independent derivation from Wilder's worked example; flat series → defined behaviour (documented choice, default 50 not 100).
 - Every strategy returns `hold` below its warmup needs (no exceptions, no null derefs — the Node code uses unchecked non-null assertions).
 - Param validation rejects `slow_period <= fast_period` at read **and** write time, not just write time (F4/F11 hardening).
+
+**Status: complete — 2026-12-01.** 144 tests passing; `ruff check` and `mypy service` both clean.
+
+| Delivered | Detail |
+|---|---|
+| `data/market_feed.py` | `Candle` model and timeframe definitions (data types only; no network) |
+| `strategies/base.py` | `Signal`, `PositionContext`, `ParamField`, `IndicatorPoint`, `sma`/`stddev`/`rsi`, shared `protective_exit`, `BaseStrategy` |
+| `strategies/trend_follow.py` | MA crossover + stop/target |
+| `strategies/mean_reversion.py` | Bollinger + RSI, **now with stop/target (F14)** |
+| `strategies/custom_rule.py` | Rule pairs 1–4, stop/target, documented conflict policy |
+| `strategies/registry.py` | Name lookup, `describe()` definitions for the API |
+| `tests/test_indicators.py` | 21 tests pinning indicator maths and exit logic |
+| `tests/test_strategies.py` | 47 tests: warmup, `required_candles`, crossovers, exits, conflicts, malformed input |
+
+Three corrections made during the phase, each recorded rather than smoothed over:
+
+- **The "70.53" RSI reference was wrong.** Wilder's formula on the standard 15-close series yields **70.4641** (3.34 total gains against 1.40 total losses over 14 changes). The commonly quoted 70.53 needs 3.3506 of gains, i.e. different input data. The test now derives the expectation from the closes instead of trusting a memorised constant.
+- **`mean_reversion` needed a schema change to gain stops.** `stop_loss_pct`/`take_profit_pct` were added to `MeanReversionParams` as *defaulted* fields, so rows seeded earlier keep validating while gaining a protective exit.
+- **Custom-rule conflict policy deliberately changed.** When buy and sell rules fire on the same bar, the original build let the buy win even while holding, and the earlier `F4` analysis showed the engine pyramids readily. An exit now wins when a position is open; entry wins when flat. Covered by `test_custom_rule_conflict_*`.
+
+`required_candles(params)` is new surface not in the original spec: it exists so the engine can request enough history instead of silently starving a valid configuration (F12). Verified: a `slow_period` of 200 requires 202 candles, well past the fixed 90 the Node engine supplied.
 
 ### Phase 2 — Risk manager
 
@@ -239,6 +260,24 @@ Verified properties of a freshly created database: `journal_mode = wal`, `user_v
 - `starting_equity <= 0` is impossible (construction rejects it — F3).
 - Reset produces a state in which the next evaluation does not re-trip (F5).
 - A paused engine rejects orders from every entry point, including a forced tick.
+
+**Status: complete — 2026-12-01.** 44 risk tests; 188 tests passing overall. `ruff` and `mypy` clean.
+
+| Delivered | Detail |
+|---|---|
+| `core/logger.py` | `system_logs` row plus a rotating 5 MB × 3 text log; file failures are non-fatal (F24) |
+| `risk/manager.py` | Portfolio valuation, per-asset exposure cap, mark-to-market loss limit, single metric writer, local-day key, trading gate, reset |
+| `tests/test_risk_invariants.py` | 44 tests covering every acceptance criterion above |
+| `tests/conftest.py` | Redirects the audit log to a temp dir so test runs leave no artefacts |
+
+Verified behaviour on a worked example (50% position cap, 3% daily limit): a $5,000 position falling 12% takes the portfolio from $10,000 to $9,394.99 — a **6.05% drawdown with nothing sold**. The limit trips, the engine pauses, further buys are rejected with `kill_switch`, **sells remain approved**, and a reset re-baselines to $9,394.99 so it does not immediately re-trip.
+
+Two defects found in my own design by these tests, both fixed:
+
+- **Sizing ignored the fee.** The fee is paid out of equity, which shrinks the position cap by `fee × pct`, so a fee-naive order overshoots the cap on every purchase — the invariant failed by exactly the fee. Sizing now solves `allowance ≥ notional × (1 + pct × fee)`.
+- **The gate blocked exits.** Making the loss limit "reject all orders" also refused sells, trapping an operator inside the position that caused the halt. `gate_status` now returns a structured code, and a `KILL_SWITCH` block is waived for sells.
+
+Terminology worth keeping straight for later phases: the **pause** is global (`bot_config.is_running = 0`) because stopping everything is the conservative response, while the **halt's scope** is per mode, held in that mode's `daily_metrics` row. Changing mode therefore cannot clear another mode's halt. `evaluate_order(require_running=True)` is the default; the manual-test path in Phase 4 must decide deliberately whether to pass `False`.
 
 ### Phase 3 — Execution adapters + engine
 
@@ -253,6 +292,29 @@ Verified properties of a freshly created database: `journal_mode = wal`, `user_v
 - Engine test: a strategy whose `analyze` raises does not prevent the remaining strategies from being evaluated, and does not propagate.
 - Paper test: partial exit then re-entry yields correct weighted-average PnL.
 
+**Status: complete — 2026-12-01.** 248 tests passing; `ruff` and `mypy` clean.
+
+| Delivered | Detail |
+|---|---|
+| `core/db.py` | Migration 2: `position_costs` (F16) and `backtest_runs` (F24); `user_version` now 2 |
+| `risk/sizing.py` | Pure sizing shared by the risk manager and the simulator, so the two cannot diverge |
+| `data/market_feed.py` | Coinbase fetch, 12 s cache, 4h aggregation aligned to clock edges (F19), non-repainting offline fallback (F17) |
+| `execution/paper.py` | Transactional fills, weighted-average cost basis (F16), fee on sold quantity (F20), rejections recorded both sides (F21) |
+| `execution/backtest.py` | Next-open fills with slippage (F8), fee-inclusive cost basis (F9), run-drawdown instead of a daily limit (F10), own table (F24) |
+| `execution/live.py` | Raises and records nothing (F6) |
+| `engine.py` | Per-strategy isolation (F11), `required_candles`-sized history (F12), protective exits for disabled strategies (F13), synthetic feed blocked (F17) |
+| Tests | `test_paper_execution.py` (13), `test_backtest.py` (15), `test_engine.py` (15), `test_market_feed.py` (17) |
+
+Verified against the live exchange, not just fixtures: BTC at $60,620.55 and ETH at $1,699.53 both returned `source=coinbase`; one engine cycle evaluated both strategies to `HOLD`; a 200-candle backtest produced −0.34% over 9 trades (4 closed, 25% win rate) and persisted run id 1. A negative result on real data is the point — the simulator is not flattering the strategy.
+
+Three things worth recording:
+
+- **A SQLite constraint-ordering trap.** `INSERT ... ON CONFLICT DO UPDATE SET free = free + excluded.free` cannot apply a negative delta: SQLite validates the *proposed* row against CHECK constraints before resolving the conflict, so selling failed with `CHECK constraint failed: free >= 0`. Replaced with an explicit UPDATE followed by an INSERT when the row is absent. Verified directly against SQLite 3.53.4.
+- **`httpx` was listed but never installed.** Caught by an import failure, now installed and exercised.
+- **The backtest no longer writes to `orders`.** "Unified inspection" was the original rationale, but it destroyed history on every run and mixed simulations with real fills. **Phase 4 implication:** the dashboard's `orderMode=backtest` filter will now always be empty and should be replaced with a backtest-run history view.
+
+One weak test was replaced rather than fixed: forcing a flat round trip through a real strategy was contrived, so the two-fee rule is now asserted directly against `blended_cost`.
+
 ### Phase 4 — FastAPI service + UI wiring
 
 **Deliverables**
@@ -261,10 +323,52 @@ Verified properties of a freshly created database: `journal_mode = wal`, `user_v
 - `ui/vite.config.ts`: dev proxy `/api` → `http://127.0.0.1:8000`.
 - Remove the retired TypeScript backend (`server.ts`, `src/bot/**`) **after** the UI is verified against Python.
 
+**Decisions already made for this phase**
+- **The manual "Test Buy/Sell" button is allowed in paper mode only**, and only there, via `evaluate_order(require_running=False)`. Paper money cannot hurt anyone and it is the natural way to prove the plumbing works. It must not be offered in live mode.
+- **Backtest results move out of the orders feed.** The dashboard's `orderMode=backtest` filter will always be empty now that runs live in `backtest_runs`; replace it with a run-history view rather than resurrecting the old behaviour.
+
 **Acceptance**
 - `test_api_contract.py` drives every endpoint and asserts response keys/types against the §4.3 contract.
 - Manual: each of the six UI views (Overview, Strategies, Backtest, Logs, Settings) loads and mutates state against the Python backend with no UI changes beyond the proxy.
 - `curl` from another machine on the LAN is **refused** (loopback bind verified).
+
+**Status: complete — 2026-12-01.** 290 tests passing; `ruff`, `mypy` and the UI's `tsc --noEmit` all clean.
+
+| Delivered | Detail |
+|---|---|
+| `api/serializers.py` | Response shapes pinned to `src/types/bot.ts` |
+| `api/routes.py` | All 14 endpoints plus `/api/backtests` and `/api/strategy-definitions`, loopback-intended, origin-guarded |
+| `api/app.py` | App factory, origin guard, `{"error": …}` shapes, SPA serving with traversal guard |
+| `main.py` | Entry point; **refuses a non-loopback bind**; loads `.env` before config is read |
+| `vite.config.ts` | Dev proxy `/api` → `127.0.0.1:8000` |
+| `package.json` | Backend dependencies removed; UI-only |
+| Removed | `server.ts`, `src/bot/**`, `bun.lock`, unused `@google/genai`/`express`/`better-sqlite3`/`zod` |
+| `tests/test_api.py` | 41 tests: contract shapes, live-mode fail-closed, cross-origin refusal, SPA fallback |
+
+Verified over real HTTP against a running server, not just the test client:
+
+```
+/api/health   {"ok":true,"database":"ok","schema_version":2}
+/api/dashboard keys=config,strategies,balances,latestPrices,feedSource,
+              totalEquity,dailyMetrics,orders,logs,signals,envStatus
+              feed=coinbase  equity=10000.0  strategies=2  signals=2
+/             text/html 1424 bytes, title "Kestrel Trade — Deterministic Trading Bot"
+/assets/*.js  200  299,536 bytes
+/assets/*.css 200   25,628 bytes
+/settings     200  served the SPA shell
+/api/nope     404  {"error":"Not found."}
+```
+
+Four things worth recording:
+
+- **`npm install` was failing for a pre-existing reason.** `tsx` pulled an `esbuild` that conflicts with Vite 8's peer range. Removing the retired backend dependencies resolved it outright — 59 packages, 25 s — with no `--legacy-peer-deps` flag. The UI then built and produced **byte-identical output hashes** before and after deleting `server.ts` and `src/bot/**`, which is the proof that the UI never depended on them.
+- **The `Origin` guard was necessary, not decorative.** The prototype accepted bodyless `POST`s from any page in the operator's browser (CSRF). Writes now require a loopback origin.
+- **Live mode fails closed.** With `LIVE_MODE_SECRET` unset, `/api/live/confirm` returns 400 and says why. The prototype treated an unset secret as "no passphrase required", which let any caller unlock live trading.
+- **Starlette raises its own parent `HTTPException`** for unmatched routes, so a handler registered on FastAPI's subclass left 404s returning `{"detail": …}`. Caught by a contract test; the handler now targets the parent class.
+
+Deliberate deviation from the plan's layout: the React app stays at the repository root rather than moving to `ui/`. Moving it would have churned every import path and the Vite config for no functional gain. `dist/` is served from the same place either way.
+
+**Not verified:** the six views were not clicked through in a browser. The API contract each view consumes is covered by tests, and the built app is confirmed to load and be served, but a human pass through the UI is still owed before Phase 5.
 
 ### Phase 5 — Paper soak (gate to the live milestone)
 

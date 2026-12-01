@@ -2,5 +2,5 @@
   "name": "Kestrel Trade",
   "description": "Local-first deterministic trading bot control desk with SQLite persistence, pluggable strategies, backtesting, paper trading, and risk guardrails.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

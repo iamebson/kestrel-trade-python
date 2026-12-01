@@ -2,6 +2,9 @@
 # Pinned to minimum minor versions verified against Python 3.15.
 pydantic>=2.7
 pytest>=8
+# Static checks. `python -m ruff check .` and `python -m mypy service`.
+ruff>=0.6
+mypy>=1.11
 # Windows ships no system timezone database, so ZoneInfo("Africa/Lagos") in
 # service/bot/core/db.py fails without this package.
 tzdata>=2024.1

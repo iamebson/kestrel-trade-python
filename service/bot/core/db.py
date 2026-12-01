@@ -41,7 +41,7 @@ DEFAULT_DB_FILENAME = "bot.db"
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 #: Schema revision written to ``PRAGMA user_version``.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def default_db_path() -> Path:
@@ -209,7 +209,46 @@ _MIGRATION_V1: tuple[str, ...] = (
     "CREATE INDEX idx_orders_symbol_mode_id ON orders(symbol, mode, id DESC)",
 )
 
-_MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = ((1, _MIGRATION_V1),)
+_MIGRATION_V2: tuple[str, ...] = (
+    # Average cost per unit held, so realised profit is computed against what
+    # the position actually cost (PLAN.md F16). Quantity deliberately lives in
+    # `balances` only, so the two cannot disagree.
+    """
+    CREATE TABLE position_costs (
+        mode       TEXT NOT NULL CHECK (mode IN ('paper', 'live')),
+        asset      TEXT NOT NULL,
+        avg_cost   REAL NOT NULL CHECK (avg_cost >= 0),
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (mode, asset)
+    )
+    """,
+    # Backtests keep their own history instead of overwriting the orders table,
+    # and are never mixed in with real trade records (PLAN.md F24).
+    """
+    CREATE TABLE backtest_runs (
+        id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+        strategy_id         INTEGER NOT NULL,
+        symbol              TEXT    NOT NULL,
+        timeframe           TEXT    NOT NULL,
+        candle_count        INTEGER NOT NULL CHECK (candle_count > 0),
+        initial_capital     REAL    NOT NULL CHECK (initial_capital > 0),
+        final_equity        REAL    NOT NULL,
+        total_return_pct    REAL    NOT NULL,
+        max_run_drawdown_pct REAL   NOT NULL CHECK (max_run_drawdown_pct >= 0),
+        win_rate_pct        REAL    NOT NULL CHECK (win_rate_pct >= 0 AND win_rate_pct <= 100),
+        closed_trades       INTEGER NOT NULL CHECK (closed_trades >= 0),
+        max_position_pct    REAL    NOT NULL CHECK (max_position_pct > 0),
+        slippage_bps        REAL    NOT NULL CHECK (slippage_bps >= 0),
+        source              TEXT    NOT NULL CHECK (source IN ('coinbase', 'synthetic_feed')),
+        trades_json         TEXT    NOT NULL,
+        created_at          TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (strategy_id) REFERENCES strategies(id)
+    )
+    """,
+    "CREATE INDEX idx_backtest_runs_strategy ON backtest_runs(strategy_id, id DESC)",
+)
+
+_MIGRATIONS = ((1, _MIGRATION_V1), (2, _MIGRATION_V2))
 
 
 def migrate(conn: sqlite3.Connection) -> int:

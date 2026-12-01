@@ -1,102 +1,155 @@
-# Kestrel Trade — Deterministic Trading Bot Control Desk
+# Kestrel Trade
 
-Kestrel Trade is a local-first, full-stack trading bot engineered around deterministic rule evaluation, SQLite WAL persistence, pluggable strategy modules, strict capital risk guardrails, and a responsive web UI designed for non-technical operators.
+A local-first trading bot you drive from a web page on your own machine. It reads
+market prices, applies a strategy you choose, checks the result against your risk
+limits, and then either simulates the trade (paper) or refuses to (live, not yet
+implemented).
+
+**Current state: paper trading only.** Live trading is deliberately unimplemented —
+see [What is not built](#what-is-not-built).
 
 ---
 
-## How the System Works
+## Running it
 
-All strategy configuration, risk limits, mode switching, balances, orders, and system logs live inside a single SQLite database (`bot.db`) configured in **Write-Ahead Logging (WAL)** mode (`PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;`).
+Requires **Python 3.13+** (developed on 3.15) and, only if you want the web page,
+**Node 20+**.
 
-The backend server (`server.ts`) initializes `bot.db`, starts the background trading loop (`TradingEngine`), and exposes validated REST API endpoints (`/api/*`) consumed by the React control desk.
+```bash
+# 1. Python environment (keep it outside any cloud-synced folder)
+python -m venv %LOCALAPPDATA%\KestrelTrade\venv
+%LOCALAPPDATA%\KestrelTrade\venv\Scripts\activate
+pip install -r requirements.txt
+
+# 2. Build the web page once, and again after UI changes
+npm install
+npm run build
+
+# 3. Start the control desk
+python main.py
+```
+
+Open **http://127.0.0.1:8000**.
+
+The database (`bot.db`) and the log (`trading_bot.log`) are created on first run.
+Both are gitignored.
+
+### Just the API
+
+`python main.py` always serves the API. Without a build, `/` reports that the UI
+is not built and every `/api/*` endpoint still works.
+
+### Developing the UI
+
+```bash
+npm run dev          # Vite on 5173, proxies /api to 127.0.0.1:8000
+```
+
+---
+
+## How it fits together
 
 ```text
-Market Feed (Coinbase REST + Deterministic Fallback)
-        │
-        ▼
-Pluggable Strategies (Trend Following / Mean Reversion / Custom Rules)
-        │  Signal (buy | sell | hold + reason + metadata)
-        ▼
-Risk Manager (Max Position % · Max Open Positions · Daily Drawdown Kill Switch)
-        │  Approved Order Request
-        ▼
-Swappable Execution Adapter (Backtest | Paper | Live)
-        │
-        ▼
-SQLite (bot.db — WAL Mode: bot_config, strategies, balances, orders, daily_metrics, system_logs)
+Coinbase REST  ──►  market_feed.py  ──►  strategies/  ──►  risk/manager.py  ──►  execution/
+ (15s cache)        (or offline           Signal              reject or size       paper fill
+                     fallback, never                           and gate             in SQLite
+                     traded)
 ```
 
----
-
-## Core Architecture Modules
-
-| Directory / File | Responsibility |
+| Path | Responsibility |
 | :--- | :--- |
-| `server.ts` | Express HTTP server, REST API routes with Zod validation, and Vite middleware. |
-| `src/bot/core/db.ts` | SQLite connection factory (`bot.db`), WAL pragmas, schema migrations, and default seed data. |
-| `src/bot/core/models.ts` | Zod input validation schemas and bounds enforcement for bot config, risk limits, strategies, and backtests. |
-| `src/bot/core/logger.ts` | Dual audit logger writing `INFO`, `WARN`, and `ERROR` events to `system_logs` and `trading_bot.log`. |
-| `src/bot/data/market_feed.ts` | Fetches live/historical OHLCV candles from Coinbase Exchange public REST API with TTL caching and deterministic fallback. |
-| `src/bot/strategies/base.ts` | Abstract `BaseStrategy` contract (`analyze`, `computeIndicators`) and math helpers (SMA, StdDev, Wilder RSI). |
-| `src/bot/strategies/trend_follow.ts` | Moving Average Crossover strategy with stop-loss and take-profit exits. |
-| `src/bot/strategies/mean_reversion.ts` | Bollinger Bands + RSI oversold/overbought strategy. |
-| `src/bot/strategies/custom_rule.ts` | User-composed custom buy/sell rule engine combining MA, RSI, and Bollinger Band triggers. |
-| `src/bot/risk/manager.ts` | Enforces max position size, max open positions, and the daily drawdown kill switch before any order executes. |
-| `src/bot/execution/backtest.ts` | Historical candle replay simulator writing simulated fills and returning equity curve & win-rate metrics. |
-| `src/bot/execution/paper.ts` | Simulated execution using live market prices, 0.10% fee modeling, and atomic SQLite balance updates. |
-| `src/bot/execution/live.ts` | Live exchange adapter gated by `live_confirmed = 1` and server-side API credentials. |
-| `src/bot/engine.ts` | Background trading loop evaluating enabled strategies every 15 seconds when the bot is running. |
+| `main.py` | Entry point. Refuses to bind anywhere except loopback. |
+| `api/app.py` | FastAPI app, origin guard, error shapes, serves the built UI. |
+| `api/routes.py` | All endpoints. |
+| `service/bot/core/db.py` | Schema, `user_version` migrations, seed data. |
+| `service/bot/core/models.py` | Validation for everything the operator can change. |
+| `service/bot/core/logger.py` | `system_logs` table plus a rotating file. |
+| `service/bot/data/market_feed.py` | Candles, cache, 4h aggregation, offline fallback. |
+| `service/bot/strategies/` | Base contract, the three strategies, registry. |
+| `service/bot/risk/` | Portfolio valuation, sizing, daily loss limit, trading gate. |
+| `service/bot/execution/` | Paper fills, backtest simulator, disabled live adapter. |
+| `service/bot/engine.py` | One trading cycle: signal → risk → execution. |
+| `src/` | React control desk (built into `dist/`, served by FastAPI). |
+
+Everything the UI does goes through the HTTP API, so the two can be developed
+independently.
 
 ---
 
-## Operating Modes
+## What the risk controls actually do
 
-1. **Backtest (`backtest`)**: Replays historical candles through your selected strategy and risk rules without modifying paper or live balances.
-2. **Paper (`paper`)**: Default safe mode. Uses live prices with a simulated `$10,000.00` USD ledger in SQLite. Includes manual `Test Buy` / `Test Sell` buttons on the Overview page to test risk checks on demand.
-3. **Live (`live`)**: Locked until you complete the safety checklist in **Settings** (`live_confirmed = 1`, verifying `LIVE_MODE_SECRET` if configured) and provide `EXCHANGE_API_KEY` and `EXCHANGE_API_SECRET` (with withdrawal permissions disabled) in the server environment.
+Three checks stand between a signal and an order:
 
----
+1. **Per-position cap.** One coin may not be worth more than `max_position_pct` of
+   the portfolio. The cap applies to the position's *value*, so repeated signals
+   cannot creep past it.
+2. **Daily loss limit.** If the portfolio is worth less than it was this morning by
+   more than `max_daily_drawdown_pct`, new purchases are blocked and the bot pauses.
+   It measures **current value, not realised profit**, so a position that collapses
+   without being sold still trips it. Sells are never blocked, so you can always get
+   out.
+3. **Position count.** No more than `max_open_positions` distinct coins.
 
-## Custom Strategies
+The limit is evaluated on every cycle *and* every dashboard refresh, not only when
+an order happens to be attempted.
 
-From the **Strategies** tab, click **Create Custom Strategy** to add new strategies directly from the UI without editing code or JSON files:
-
-- **Custom Rule Builder**: Pick independent Buy Entry and Sell Exit rules (Moving Average Crossover, Price vs. Baseline MA, RSI Thresholds, or Bollinger Bands) alongside custom stop-loss and profit-target percentages.
-- **Trend Following / Mean Reversion Presets**: Clone built-in strategies with custom names, pairs (`BTC-USD`, `ETH-USD`, `SOL-USD`), and timeframes (`5m`, `15m`, `1h`, `4h`, `1d`).
-- All custom strategies automatically appear in the **Overview** candlestick chart, the **Backtest** simulator, and the background **TradingEngine** loop.
-
----
-
-## Risk Guardrails
-
-Before any buy order executes in Paper or Live mode, `RiskManager` enforces three checks:
-
-1. **Daily Drawdown Kill Switch (`max_daily_drawdown_pct`)**: Tracks today's realized PnL against `starting_equity` in `daily_metrics`. If breached, `kill_switch_triggered` is set to `1`, the bot automatically pauses (`is_running = 0`), and new buy orders are blocked until manually reset.
-2. **Max Open Positions (`max_open_positions`)**: Prevents opening positions in more distinct crypto assets than configured.
-3. **Max Position Size (`max_position_pct`)**: Caps each buy order's USD allocation to a strict percentage of total account equity.
+Resetting the limit re-baselines it to the current value, so it does not immediately
+trip again. That deliberately forgives the day's earlier loss, and is logged.
 
 ---
 
-## Environment Variables (`.env`)
+## Safety posture
 
-Configure secrets strictly in server environment variables (never in browser UI):
+- Binds **127.0.0.1 only**. `main.py` refuses any other host.
+- **No authentication** because there is no network exposure; if you ever put this
+  behind a proxy, add authentication first.
+- State-changing requests from another origin are refused, so a random web page
+  cannot drive the bot from your browser.
+- Live mode needs `LIVE_MODE_SECRET` in `.env`. **If it is unset, live mode cannot
+  be unlocked at all** — the API fails closed rather than allowing an anonymous
+  unlock.
+- Error responses never include stack traces or exception text.
+- Exchange credentials are read from the environment only, never stored in the
+  database.
+
+---
+
+## What is not built
+
+- **Live trading.** `service/bot/execution/live.py` raises. It records nothing and
+  places nothing. Implementing it needs request signing, balance sync from the
+  exchange, fill reconciliation, and idempotency keys.
+- **Offline price data is not tradable.** When the exchange is unreachable the feed
+  falls back to a deterministic synthetic series for display. The engine refuses to
+  trade on it and the dashboard shows the feed source.
+- **Backtests are estimates.** They fill at the next bar's open with fixed slippage
+  and no partial fills, and any position still open at the end is marked to market
+  rather than closed. Useful for comparing configurations; not a forecast.
+
+---
+
+## Tests
 
 ```bash
-# Optional passphrase required before unlocking Live mode in Settings
-LIVE_MODE_SECRET=your_secret_passphrase
-
-# Trade-only exchange credentials (withdrawal permissions MUST be disabled)
-EXCHANGE_API_KEY=your_api_key
-EXCHANGE_API_SECRET=your_api_secret
+python -m pytest          # 290 tests
+python -m ruff check .    # lint
+python -m mypy service api main.py
 ```
+
+The suite deliberately includes named regression guards for defects found in the
+earlier TypeScript prototype; see `PLAN.md` for the numbered list and the reasoning.
 
 ---
 
-## Running Locally
+## Environment variables
 
-```bash
-npm install
-npm run dev
-```
+| Variable | Purpose |
+| :--- | :--- |
+| `LIVE_MODE_SECRET` | Passphrase required to unlock live mode. Required for live. |
+| `EXCHANGE_API_KEY` / `EXCHANGE_API_SECRET` | Reserved for the live milestone. Withdrawals must be disabled. |
+| `KESTREL_DB_PATH` | Override the database location. |
+| `KESTREL_LOG_PATH` | Override the log location. |
+| `KESTREL_PORT` | Defaults to `8000`. |
+| `KESTREL_API_URL` | Used by the Vite dev proxy only. |
 
-The server starts on `http://localhost:3000` and automatically initializes `bot.db` on first launch.
+Copy `.env.example` to `.env` to start.

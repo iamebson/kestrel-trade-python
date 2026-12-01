@@ -1,0 +1,1 @@
+"""Order execution: paper simulation, backtesting, and (later) real trading."""

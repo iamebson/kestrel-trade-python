@@ -1,0 +1,16 @@
+# Tool configuration for the Python service.
+#
+# Only exceptions live here; the rule selection is Ruff's default so results do
+# not drift when the tool is upgraded. Pin an explicit `select` here if that
+# reproducibility becomes a problem.
+
+[tool.ruff.lint.per-file-ignores]
+# B008: FastAPI's dependency-injection idiom is a call in a default argument
+# (`conn: Connection = Depends(get_conn)`). This is the framework's documented
+# and only ergonomic form, so the rule is silenced for the route module only.
+"api/routes.py" = ["B008"]
+
+[tool.pytest.ini_options]
+# Kept in pytest.ini; this section exists only so tools that look for
+# pyproject.toml do not treat the project as unconfigured.
+testpaths = ["tests"]

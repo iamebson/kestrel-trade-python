@@ -48,7 +48,13 @@ def test_valid_trend_params_accepted():
 
 
 def test_valid_mean_reversion_params_accepted():
-    assert m.validate_strategy_params("mean_reversion", VALID_MEAN_REVERSION) == VALID_MEAN_REVERSION
+    result = m.validate_strategy_params("mean_reversion", VALID_MEAN_REVERSION)
+    # Caller-supplied values survive untouched...
+    for key, value in VALID_MEAN_REVERSION.items():
+        assert result[key] == value
+    # ...and the protective exits are filled in with defaults (F14).
+    assert result["stop_loss_pct"] == 2.5
+    assert result["take_profit_pct"] == 5.0
 
 
 def test_valid_custom_params_accepted():

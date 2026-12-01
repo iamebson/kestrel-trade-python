@@ -1,0 +1,1 @@
+"""Market data types shared by the feed and the strategies."""
