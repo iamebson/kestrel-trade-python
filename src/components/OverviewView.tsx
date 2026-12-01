@@ -40,6 +40,11 @@ export function OverviewView({
     if (!selectedStrategy) return;
     let cancelled = false;
     setChartLoading(true);
+    // Drop the previous strategy's series immediately. Rendering one strategy's
+    // indicators under another strategy's label is misleading, and it was what
+    // made a switch crash before the payloads stopped carrying nulls.
+    setCandles([]);
+    setIndicators([]);
     fetch(
       `/api/candles?symbol=${encodeURIComponent(selectedStrategy.symbol)}&timeframe=${encodeURIComponent(
         selectedStrategy.timeframe

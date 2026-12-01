@@ -12,6 +12,7 @@ import itertools
 import pytest
 
 from service.bot.strategies.base import (
+    IndicatorPoint,
     PositionContext,
     protective_exit,
     rsi,
@@ -230,3 +231,73 @@ def test_position_change_pct():
     position = PositionContext(entry_price=200.0)
     assert position.change_pct(220.0) == pytest.approx(10.0)
     assert position.change_pct(180.0) == pytest.approx(-10.0)
+
+
+# --------------------------------------------------------------------------
+# Indicator serialisation
+# --------------------------------------------------------------------------
+
+
+def test_indicator_point_omits_unavailable_values():
+    """Unset values must be absent, never null.
+
+    The UI tests for absence (`!== undefined`), so an explicit null reached
+    `null.toFixed()` and crashed the chart when the cursor hovered a candle
+    inside an indicator's warm-up window. Null also coerces to 0 inside
+    `Math.min`, which silently flattened the price scale.
+    """
+    point = IndicatorPoint(timestamp=1_700_000_000_000, primary=10.0)
+
+    assert point.as_dict() == {"timestamp": 1_700_000_000_000, "primary": 10.0}
+    assert "rsi" not in point.as_dict()
+    assert "upper" not in point.as_dict()
+
+
+def test_indicator_point_serialises_defined_values():
+    point = IndicatorPoint(
+        timestamp=1,
+        primary=1.5,
+        secondary=2.5,
+        upper=3.5,
+        lower=0.5,
+        rsi=55.5,
+    )
+    payload = point.as_dict()
+    assert payload["rsi"] == 55.5
+    assert len(payload) == 6
+
+
+def test_warmup_points_contain_no_nulls():
+    """The first candles of any series are inside the warm-up window."""
+    from service.bot.data.market_feed import Candle
+    from service.bot.strategies.mean_reversion import MeanReversionStrategy
+
+    strategy = MeanReversionStrategy()
+    candles = [
+        Candle(
+            timestamp=i * 900_000,
+            open=100.0 + i * 0.1,
+            high=100.0 + i * 0.1,
+            low=100.0 + i * 0.1,
+            close=100.0 + i * 0.1,
+            volume=1.0,
+        )
+        for i in range(60)
+    ]
+    params = {
+        "lookback_period": 20,
+        "std_dev": 2.0,
+        "rsi_period": 14,
+        "rsi_oversold": 32.0,
+        "rsi_overbought": 68.0,
+        "stop_loss_pct": 2.5,
+        "take_profit_pct": 5.0,
+    }
+
+    payload = [point.as_dict() for point in strategy.compute_indicators(candles, params)]
+
+    assert payload, "expected indicator points"
+    for point in payload:
+        assert all(value is not None for value in point.values()), point
+    # The warm-up really is empty of values, which is the point.
+    assert "rsi" not in payload[0]

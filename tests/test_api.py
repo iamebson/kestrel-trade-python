@@ -399,6 +399,26 @@ def test_candles_rejects_unknown_symbol(client):
     assert response.status_code == 400
 
 
+def test_candles_indicators_never_contain_null(client):
+    """Regression guard for a UI crash.
+
+    The chart tests indicator fields for absence (`!== undefined`). A JSON null
+    passed that check and reached `null.toFixed(...)`, throwing
+    "Cannot read properties of null (reading 'toFixed')" as soon as the cursor
+    hovered a candle inside the warm-up window.
+    """
+    for strategy_id in (1, 2):
+        payload = client.get(
+            "/api/candles",
+            params={"symbol": BTC, "timeframe": "1h", "strategyId": strategy_id},
+        ).json()
+
+        assert payload["indicators"], "expected indicators"
+        for point in payload["indicators"]:
+            for key, value in point.items():
+                assert value is not None, f"null {key} in indicator payload: {point}"
+
+
 # --------------------------------------------------------------------------
 # Trading cycle and paper account
 # --------------------------------------------------------------------------

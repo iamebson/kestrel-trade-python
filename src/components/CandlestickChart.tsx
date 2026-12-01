@@ -52,13 +52,16 @@ export function CandlestickChart({ candles, indicators, strategyType, symbol }: 
     maxPrice = Math.max(maxPrice, c.high);
     const ind = indicators[idx];
     if (ind) {
-      if (ind.lower !== undefined) minPrice = Math.min(minPrice, ind.lower);
-      if (ind.upper !== undefined) maxPrice = Math.max(maxPrice, ind.upper);
-      if (ind.primary !== undefined) {
+      // `!= null` covers both null and undefined. The API omits unavailable
+      // values, but a null must never reach Math.min: it coerces to 0 and
+      // destroys the price scale.
+      if (ind.lower != null) minPrice = Math.min(minPrice, ind.lower);
+      if (ind.upper != null) maxPrice = Math.max(maxPrice, ind.upper);
+      if (ind.primary != null) {
         minPrice = Math.min(minPrice, ind.primary);
         maxPrice = Math.max(maxPrice, ind.primary);
       }
-      if (ind.secondary !== undefined) {
+      if (ind.secondary != null) {
         minPrice = Math.min(minPrice, ind.secondary);
         maxPrice = Math.max(maxPrice, ind.secondary);
       }
@@ -74,11 +77,12 @@ export function CandlestickChart({ candles, indicators, strategyType, symbol }: 
   const stepX = chartW / candles.length;
   const bodyW = Math.max(2, Math.min(8, stepX * 0.62));
 
-  const buildPath = (getter: (pt: IndicatorPoint) => number | undefined): string => {
+  const buildPath = (getter: (pt: IndicatorPoint) => number | null | undefined): string => {
     let d = '';
     indicators.forEach((pt, idx) => {
       const val = getter(pt);
-      if (val === undefined) return;
+      // Skip gaps rather than plotting them at zero.
+      if (val == null) return;
       const x = padLeft + idx * stepX + stepX / 2;
       const y = yFor(val);
       d += d === '' ? `M ${x.toFixed(1)} ${y.toFixed(1)}` : ` L ${x.toFixed(1)} ${y.toFixed(1)}`;
@@ -101,6 +105,14 @@ export function CandlestickChart({ candles, indicators, strategyType, symbol }: 
   const activeCandle = candles[activeIdx];
   const activeInd = indicators[activeIdx];
 
+  // Normalise "unavailable" to null so every read below uses one check. Values
+  // are legitimately absent during an indicator's warm-up window.
+  const activePrimary = activeInd?.primary ?? null;
+  const activeSecondary = activeInd?.secondary ?? null;
+  const activeLower = activeInd?.lower ?? null;
+  const activeUpper = activeInd?.upper ?? null;
+  const activeRsi = activeInd?.rsi ?? null;
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-4 text-xs text-slate-600">
@@ -120,27 +132,27 @@ export function CandlestickChart({ candles, indicators, strategyType, symbol }: 
             <>
               <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block w-3 h-0.5 bg-blue-600" />
-                <span>Fast Avg {activeInd?.primary !== undefined ? formatPrice(activeInd.primary) : '—'}</span>
+                <span>Fast Avg {activePrimary != null ? formatPrice(activePrimary) : '—'}</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block w-3 h-0.5 bg-amber-600" />
-                <span>Slow Avg {activeInd?.secondary !== undefined ? formatPrice(activeInd.secondary) : '—'}</span>
+                <span>Slow Avg {activeSecondary != null ? formatPrice(activeSecondary) : '—'}</span>
               </span>
             </>
           ) : (
             <>
               <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block w-3 h-0.5 bg-blue-600" />
-                <span>{strategyType === 'custom_rule' ? 'Fast Avg' : 'Mean'} {activeInd?.primary !== undefined ? formatPrice(activeInd.primary) : '—'}</span>
+                <span>{strategyType === 'custom_rule' ? 'Fast Avg' : 'Mean'} {activePrimary != null ? formatPrice(activePrimary) : '—'}</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="inline-block w-3 h-0.5 bg-slate-400" />
                 <span>
-                  Bands {activeInd?.lower !== undefined && activeInd?.upper !== undefined ? `${formatPrice(activeInd.lower)}–${formatPrice(activeInd.upper)}` : '—'}
+                  Bands {activeLower != null && activeUpper != null ? `${formatPrice(activeLower)}–${formatPrice(activeUpper)}` : '—'}
                 </span>
               </span>
               <span className="font-mono tabular-nums">
-                RSI {activeInd?.rsi !== undefined ? activeInd.rsi.toFixed(1) : '—'}
+                RSI {activeRsi != null ? activeRsi.toFixed(1) : '—'}
               </span>
             </>
           )}

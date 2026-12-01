@@ -102,14 +102,23 @@ class IndicatorPoint:
     rsi: float | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {
-            "timestamp": self.timestamp,
-            "primary": self.primary,
-            "secondary": self.secondary,
-            "upper": self.upper,
-            "lower": self.lower,
-            "rsi": self.rsi,
-        }
+        """Serialise, **omitting** fields that are not yet defined.
+
+        Unset indicator values must be absent, not ``null``. The UI was written
+        against a payload where an unavailable value was simply missing, so it
+        tests for absence (`!== undefined`). An explicit ``null`` slipped past
+        those checks and reached `value.toFixed()`, crashing the chart whenever
+        the cursor hovered a candle inside an indicator's warm-up window.
+
+        It also mattered numerically: ``Math.min(price, null)`` coerces to ``0``,
+        which silently flattened the chart's price scale.
+        """
+        payload: dict[str, Any] = {"timestamp": self.timestamp}
+        for key in ("primary", "secondary", "upper", "lower", "rsi"):
+            value = getattr(self, key)
+            if value is not None:
+                payload[key] = value
+        return payload
 
 
 # --------------------------------------------------------------------------
