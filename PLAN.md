@@ -409,7 +409,30 @@ Explicitly **not** a goal: testing the strategies' *profitability*. Nothing in t
 
 ---
 
-## 8. Open questions
+## 8. Distribution and first run
+
+Added after Phase 4, because the finished system still asked a non-technical operator to open a terminal, create a virtual environment, activate it, run two package managers, build a frontend and then start a server. That is a developer checklist, not an install.
+
+Three problems, addressed separately:
+
+| Problem | Fix |
+|---|---|
+| A fresh clone had **no UI at all** until `npm install && npm run build` | `tools/build_release.py` packages code + built UI + launcher into one zip; `dist/` stays out of git |
+| **Two runtimes** for one app | The end user needs Python only. Node is a build-time dependency for maintainers |
+| **Terminal fluency**, plus a machine-specific blocker: PowerShell execution policy refused `.ps1` files on the operator's PC | `Start Kestrel Trade.bat` — a `.bat`, not `.ps1`, so execution policy does not apply. Creates the venv, installs only when `requirements.txt` changes (content stamp), starts the server, opens the browser |
+
+Also: `requirements.txt` is now runtime-only, with test and lint tooling moved to `requirements-dev.txt`, so the operator never installs `pytest`, `ruff` or `mypy`.
+
+**Result:** unzip, double-click, browser opens. Verified by packaging the zip, extracting it to a clean temporary directory and running the launcher there: the environment was prepared, the dependency stamp written, the server came up on a scratch port, `/` served the built UI (1424 bytes) and `/api/health` returned `{"ok":true,"schema_version":2}`.
+
+Not done, and deliberately so:
+
+- **Python is still required.** Removing that means a PyInstaller bundle, which buys the true "install like any other app" experience at the cost of a ~40 MB binary, antivirus false positives and harder patching. Worth doing after the launcher has been used in anger, not instead of it.
+- **Operational decisions remain.** The launcher fixes installation, not judgement: choosing risk limits and a strategy is still the operator's job, and a wrong limit costs money where a hard install only costs time. First-run defaults are the natural next step if that turns out to be the real barrier.
+
+---
+
+## 9. Open questions
 
 1. **`mean_reversion` stop-loss (F14):** give it the shared stop/target handling, or document the absence? *(Recommendation: give it, for parity with the other two.)*
 2. **Adding to positions (F4):** is pyramiding ever wanted? *(Recommendation: no for this milestone — one position per asset, full stop.)*

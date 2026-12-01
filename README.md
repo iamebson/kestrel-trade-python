@@ -12,27 +12,45 @@ see [What is not built](#what-is-not-built).
 
 ## Running it
 
-Requires **Python 3.13+** (developed on 3.15) and, only if you want the web page,
-**Node 20+**.
+### If someone gave you a zip
+
+1. Unzip it anywhere.
+2. Double-click **`Start Kestrel Trade.bat`**.
+3. Wait a minute the first time. A browser opens at the control desk.
+
+That is the whole setup. Closing the black window stops the bot; every later run
+is the same double-click and starts in seconds.
+
+You need **Python 3.13 or newer** installed. If it is missing the launcher tells
+you where to get it. Everything else is installed into a private folder under
+`%LOCALAPPDATA%\KestrelTrade` — nothing is installed system-wide, and the
+launcher only reinstalls when `requirements.txt` changes.
+
+### From source (developers)
+
+Requires **Python 3.13+** and **Node 20+** (Node is only needed to build the web
+page).
 
 ```bash
-# 1. Python environment (keep it outside any cloud-synced folder)
 python -m venv %LOCALAPPDATA%\KestrelTrade\venv
 %LOCALAPPDATA%\KestrelTrade\venv\Scripts\activate
-pip install -r requirements.txt
-
-# 2. Build the web page once, and again after UI changes
+pip install -r requirements-dev.txt     # includes test and lint tooling
 npm install
 npm run build
-
-# 3. Start the control desk
 python main.py
 ```
 
-Open **http://127.0.0.1:8000**.
+Set `KESTREL_NO_BROWSER=1` to stop the browser opening automatically.
 
-The database (`bot.db`) and the log (`trading_bot.log`) are created on first run.
-Both are gitignored.
+### Building a release
+
+```bash
+python tools/build_release.py
+```
+
+Produces `build/release/kestrel-trade-<date>.zip` containing the code, the built
+UI and the launcher. `dist/` stays out of git, so the repository remains
+source-only.
 
 ### Just the API
 
@@ -151,5 +169,6 @@ earlier TypeScript prototype; see `PLAN.md` for the numbered list and the reason
 | `KESTREL_LOG_PATH` | Override the log location. |
 | `KESTREL_PORT` | Defaults to `8000`. |
 | `KESTREL_API_URL` | Used by the Vite dev proxy only. |
+| `KESTREL_NO_BROWSER` | Set to `1` to stop the browser opening on start. |
 
 Copy `.env.example` to `.env` to start.

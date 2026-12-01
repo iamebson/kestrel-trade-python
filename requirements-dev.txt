@@ -1,0 +1,6 @@
+# Development and test tooling. Not needed to run the bot.
+-r requirements.txt
+
+pytest>=8
+ruff>=0.6
+mypy>=1.11

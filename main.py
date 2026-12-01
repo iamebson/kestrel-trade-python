@@ -3,12 +3,17 @@
 Runs the API and the built UI on loopback. A non-loopback bind is refused rather
 than warned about: this process can move money, and the original build exposed it
 to every network interface with no authentication (PLAN.md F7).
+
+Normally started by double-clicking "Start Kestrel Trade.bat", which prepares the
+Python environment first. Running ``python main.py`` directly works too.
 """
 
 from __future__ import annotations
 
 import os
 import sys
+import threading
+import webbrowser
 
 from dotenv import load_dotenv
 
@@ -22,7 +27,26 @@ from api.app import create_app
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
+_BROWSER_DISABLED = {"1", "true", "yes", "on"}
+
 app = create_app()
+
+
+def _open_browser(url: str, delay: float = 1.5) -> None:
+    """Open the control desk once the server has had a moment to bind.
+
+    Runs on a daemon thread because ``uvicorn.run`` blocks. Set
+    ``KESTREL_NO_BROWSER=1`` to skip this (useful for tests and for anyone
+    running the service under a supervisor).
+    """
+    if os.environ.get("KESTREL_NO_BROWSER", "").strip().lower() in _BROWSER_DISABLED:
+        return
+    try:
+        timer = threading.Timer(delay, webbrowser.open, args=(url,))
+        timer.daemon = True
+        timer.start()
+    except Exception:  # noqa: BLE001 - never stop the bot because a browser failed
+        print(f"Open {url} in a browser to use the control desk.", file=sys.stderr)
 
 
 def main() -> None:
@@ -45,7 +69,12 @@ def main() -> None:
             file=sys.stderr,
         )
 
-    print(f"Kestrel Trade control desk: http://{host}:{port}")
+    # "::1" needs brackets in a URL; the loopback aliases do not.
+    browser_host = "127.0.0.1" if host == "::1" else host
+    url = f"http://{browser_host}:{port}"
+
+    print(f"Kestrel Trade control desk: {url}")
+    _open_browser(url)
     uvicorn.run(app, host=host, port=port, log_level="info")
 
 
